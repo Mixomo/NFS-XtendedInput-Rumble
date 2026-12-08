@@ -123,9 +123,10 @@ Ready to install packages for every game can be downloaded directly from the [Gi
   | Undercover | `nfs.exe` | 1.0.0.1 | `Release-UC` |
   | World (no rumble support/not installed nor tested) | `nfsw.exe` | latest | `Release-World` |
 
-  > **Use exactly these versions.** The plugins, like the original ones, are made for one build of each executable: they patch and read fixed addresses in its code and data, and they do not check which version is running. With any other build (an unpatched 1.0 or another patch level, a digital re-release such as Steam/Origin built from different code, or a localized edition with its own executable) those addresses hold other code, and the game will most likely crash at start or when a race begins, or behave wrongly (controls, menus, rumble).
-  >
-  > The language or region of the game does not matter as long as the executable is that version: the languages come from the data files. Executables of that version modified only to run without the disc, or with the 4 GB (large address aware) patch, keep the same code and work. Underground 2: the high frame rate audio fix checks the code before patching it and stays off if it does not match.
+> [!NOTE]
+> **Use exactly these versions.** The plugins, like the original ones, are made for one build of each executable: they patch and read fixed addresses in its code and data, and they do not check which version is running. With any other build (an unpatched 1.0 or another patch level, a digital re-release such as Steam/Origin built from different code, or a localized edition with its own executable) those addresses hold other code, and the game will most likely crash at start or when a race begins, or behave wrongly (controls, menus, rumble).
+>
+> The language or region of the game does not matter as long as the executable is that version: the languages come from the data files. Executables of that version modified only to run without the disc, or with the 4 GB (large address aware) patch, keep the same code and work. Underground 2: the high frame rate audio fix checks the code before patching it and stays off if it does not match.
 
 ### 1. Install the Ultimate ASI Loader
 
