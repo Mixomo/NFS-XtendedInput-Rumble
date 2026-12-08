@@ -111,17 +111,21 @@ Ready to install packages for every game can be downloaded directly from the [Gi
 
 - Windows 10 or 11 (the plugins use XInput 1.4). The original projects also have `-Win7` variants, see [docs/README-NFS.md](docs/README-NFS.md#windows-7-compatibility). **The Windows 7 variants of this repository could not be built nor tested on a Windows 7 PC**: they are kept from the original projects but are untested, rumble included.
 - [Microsoft Visual C++ Redistributable 2015-2022, x86](https://aka.ms/vs/17/release/vc_redist.x86.exe). It must be the **x86** one: the games are 32-bit.
-- The game's executable:
+- The game patched to the version below:
 
-  | Game | Executable | Package |
-  | --- | --- | --- |
-  | Underground | `Speed.exe` | `Release-UG` |
-  | Underground 2 | `SPEED2.EXE` | `Release-UG2` |
-  | Most Wanted (2005) | `speed.exe` | `Release-MW` |
-  | Carbon | `NFSC.exe` | `Release-Carbon` |
-  | ProStreet | `nfs.exe`, **version 1.1** | `Release-ProStreet` |
-  | Undercover | `nfs.exe` | `Release-UC` |
-  | World | `nfsw.exe` | `Release-World` |
+  | Game | Executable | Required version | Package |
+  | --- | --- | --- | --- |
+  | Underground | `Speed.exe` | 1.4 | `Release-UG` |
+  | Underground 2 | `SPEED2.EXE` | 1.2 | `Release-UG2` |
+  | Most Wanted (2005) | `speed.exe` | 1.3 | `Release-MW` |
+  | Carbon | `NFSC.exe` | 1.4 | `Release-Carbon` |
+  | ProStreet | `nfs.exe` | 1.1 | `Release-ProStreet` |
+  | Undercover | `nfs.exe` | 1.0.0.1 | `Release-UC` |
+  | World (no rumble support/not installed nor tested) | `nfsw.exe` | latest | `Release-World` |
+
+  > **Use exactly these versions.** The plugins, like the original ones, are made for one build of each executable: they patch and read fixed addresses in its code and data, and they do not check which version is running. With any other build (an unpatched 1.0 or another patch level, a digital re-release such as Steam/Origin built from different code, or a localized edition with its own executable) those addresses hold other code, and the game will most likely crash at start or when a race begins, or behave wrongly (controls, menus, rumble).
+  >
+  > The language or region of the game does not matter as long as the executable is that version: the languages come from the data files. Executables of that version modified only to run without the disc, or with the 4 GB (large address aware) patch, keep the same code and work. Underground 2: the high frame rate audio fix checks the code before patching it and stays off if it does not match.
 
 ### 1. Install the Ultimate ASI Loader
 
@@ -171,7 +175,7 @@ If nothing happens:
 - No `.log` and no controller in the menus: the ASI loader is missing or not loaded. Check its file name and that it is the 32-bit one.
 - The game does not start, or shows an error about `MSVCP140.dll` / `VCRUNTIME140.dll`: install the x86 Visual C++ Redistributable.
 - Button remaps have no effect: disable UAC virtualization or run the game as administrator (see [docs/README-NFS.md](docs/README-NFS.md#button-mappings--configuration)).
-- ProStreet without rumble: check that the executable is version 1.1.
+- The game crashes at start or when a race begins, or the controls or rumble behave wrongly: check that the executable is the version in the table above.
 
 ### Uninstalling
 
