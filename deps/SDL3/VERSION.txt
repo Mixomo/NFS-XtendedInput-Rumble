@@ -1,0 +1,1 @@
+SDL 3.4.22 (https://github.com/libsdl-org/SDL/releases/tag/release-3.4.22), headers and the 32-bit SDL3.dll (dll/SDL3.dll) from SDL3-devel-3.4.22-VC.zip. The plugins load SDL3.dll at run time; no import library is needed.

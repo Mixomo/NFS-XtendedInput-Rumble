@@ -22,6 +22,7 @@
 #include <string.h>
 #include <stdio.h>
 #include "XInputFFBBridge.h"
+#include "PadInput.h"
 #include <Xinput.h>
 
 struct ConsoleRumbleConfig
@@ -31,6 +32,8 @@ struct ConsoleRumbleConfig
 	float road    = 1.0f;   // speed and road surface texture
 	float landing = 1.0f;   // jump landings, hard suspension hits
 	float engine  = 1.0f;   // modern rumble: engine revs, rev limiter, burnouts and gear shifts
+	float triggers = 1.0f;  // modern rumble: trigger haptics (Xbox One / Series triggers, DualSense), 0 = off
+	float asphalt  = 1.0f;  // modern rumble: the fine grain of tarmac, growing with the speed, 0 = silent tarmac
 	bool  modern  = true;   // true: modern two motor rumble, false: the PS2 console engine
 	bool  log     = false;  // modern rumble: write what the car does every 2 s (calibration)
 };
@@ -744,15 +747,23 @@ class ConsoleOscCore
 // The console engines only knew one actuator level. This one splits the car into layers that each
 // have a weight (strength) and a character (sharpness: 0 = deep big motor, 1 = crisp small motor),
 // and lets the bridge blend them on both motors. Each layer is a soft buzz on the small motor while
-// it is mild and crossfades into the big motor (heavier) only when it gets extreme. A car driving
-// straight and steady on tarmac is silent; the pad only reacts to what the car is doing:
+// it is mild and crossfades into the big motor (heavier) only when it gets extreme.
+//
+// Everything is felt through the ground: each frame the material under the tires (how rough and how
+// loose it is: tarmac, concrete, paint, cobbles, gravel, grass, dirt), the car's speed over it and
+// what the tires are doing on it (rolling, gripping in a corner, braking, sliding, spinning, landing)
+// make up every layer. No layer is a fixed buzz for a surface: standing still the ground is silent,
+// its texture grows with the speed and its rate is the speed over the spacing of its bumps, and loose
+// ground makes every tire layer slower, deeper and more irregular while it soaks up bumps and
+// landings. Tarmac has its own fine, faint grain that rises with the speed (AsphaltStrength):
 //  - cornering: a faint tire load hum that grows with the lateral acceleration (from the car's
 //    velocity vector) or, where the game has no velocity, with the angle the tires share
 //  - sliding: from barely felt when the car steps out to a hard grinding in an extreme drift
 //  - burnout: wheelspin at low speed, or the engine revved out at a standstill
-//  - road: tarmac is muted, its edges, paint and kerbs (tires on different surfaces) tick lightly
-//  - rough ground (dirt, grass, gravel, cobbles): an irregular shake, its rate follows the surface
-//    tables of the PS2 builds (or the game's surface type)
+//  - tarmac: a faint, fine grain on the small motor that only appears with speed
+//  - road: its edges, paint and kerbs (tires on different surfaces) tick lightly
+//  - rough ground (dirt, grass, gravel, cobbles): separate bumps when crawling that turn into a dense,
+//    irregular shake with speed (the material from the PS2 surface tables or the game's surface type)
 //  - kerbs, curbs and potholes: a soft bump, only for big suspension movements
 //  - scraping walls and traffic: a light grinding on the small motor (the car's acceleration jitters)
 //  - crashes (walls, traffic) and landings: a sharp crack plus a heavy thump that lasts longer the
@@ -766,6 +777,8 @@ class ConsoleOscCore
 
 class ModernRumbleCore
 {
+	static constexpr float kTableFullSpeed = 1.0e4f;  // past the last input of every rolling table row
+
   public:
 	enum
 	{
@@ -778,6 +791,7 @@ class ModernRumbleCore
 		kTexLimiter,
 		kTexNitro,
 		kTexBrake,
+		kTexAsphalt,
 		kTexCount
 	};
 
@@ -932,7 +946,7 @@ class ModernRumbleCore
 				{
 					const float fall = 4.9f * airTime;
 					const float land = Clamp01((fall - 0.5f) / 3.5f);
-					XInputFFB_Landing((0.15f + 0.85f * land) * cfg.landing);
+					XInputFFB_Landing((0.15f + 0.85f * land) * cfg.landing * GroundDamp());
 					if (!loggedLanding_)
 					{
 						loggedLanding_ = true;
@@ -949,7 +963,7 @@ class ModernRumbleCore
 		{
 			lastBump_     = now;
 			const float b = Clamp01((car.suspension - 1.0f) / 9.0f);
-			XInputFFB_Bump((0.05f + 0.5f * b) * cfg.landing, Blend(b, 0.4f, 0.8f, 0.3f));
+			XInputFFB_Bump((0.05f + 0.5f * b) * cfg.landing * GroundDamp(), GroundSharp(Blend(b, 0.4f, 0.8f, 0.3f)));
 		}
 
 		// kerbs and potholes: a suspension that compresses fast
@@ -978,7 +992,7 @@ class ModernRumbleCore
 				lastBump_     = now;
 				++bumps_;
 				const float b = Clamp01((rate - bar) / 4.0f);
-				XInputFFB_Bump((0.05f + 0.45f * b) * cfg.landing, Blend(b, 0.4f, 0.8f, 0.3f));
+				XInputFFB_Bump((0.05f + 0.45f * b) * cfg.landing * GroundDamp(), GroundSharp(Blend(b, 0.4f, 0.8f, 0.3f)));
 				if (!loggedBump_)
 				{
 					loggedBump_ = true;
@@ -1077,6 +1091,8 @@ class ModernRumbleCore
 		{
 			Silence();
 			Engine(car, cfg, speed, dt, now, settling);
+			if (cfg.triggers > 0.0f)  // keeps the trigger effects on (a DualSense keeps its brake pedal)
+				XInputFFB_Triggers(0.0f, limiter_ ? 0.45f * cfg.triggers : 0.0f);
 			lastSpeed_ = speed;
 			lastTime_  = now;
 			return;
@@ -1096,12 +1112,15 @@ class ModernRumbleCore
 		if (stompArmed_ && accelFast_ < -9.0f && speed > 6.0f && delta < 2.0f && now - lastImpact_ > 0.3)
 		{
 			stompArmed_   = false;
+			lastStomp_    = now;
 			++stomps_;
 			const float k = Clamp01((-accelFast_ - 9.0f) / 8.0f);
-			XInputFFB_Event((0.2f + 0.2f * k) * road, 0.45f - 0.2f * k, 3.0f, 30.0f, 140.0f);
+			XInputFFB_Event((0.2f + 0.2f * k) * road * GroundDamp(), GroundSharp(0.45f - 0.2f * k), 3.0f, 30.0f, 140.0f);
 		}
-		XInputFFB_Texture(kTexBrake, brake > 0.0f ? (0.03f + 0.14f * brake + 0.2f * Smooth(0.6f, 1.0f, brake)) * road : 0.0f, Blend(brake, 0.45f, 0.9f, 0.3f),
-		                  12.0f + 8.0f * brake, 0.3f + 0.35f * brake, 0.4f);
+		// on tarmac the brakes bite with a firm, quick pulsing; on loose ground the tires plough in: a
+		// slower, deeper, rougher shudder that grows with the speed the car still has
+		XInputFFB_Texture(kTexBrake, brake > 0.0f ? (0.03f + 0.14f * brake + 0.2f * Smooth(0.6f, 1.0f, brake)) * road * (0.6f + 0.4f * Feel(speed)) : 0.0f,
+		                  GroundSharp(Blend(brake, 0.45f, 0.9f, 0.3f)), (12.0f + 8.0f * brake) * GroundRate(), 0.3f + 0.35f * brake, GroundNoise(0.4f));
 		if (brake > 0.05f)
 			brakeTime_ += dt;
 		const float move = Clamp01((speed - 2.0f) / 6.0f);
@@ -1126,7 +1145,7 @@ class ModernRumbleCore
 						tireType[w] = row ? static_cast<const void*>(row) : &tables_;  // a surface without a table (smooth tarmac)
 					if (!row)
 						break;
-					tables_.Table(0, r, row, speed, 1.0f);
+					tables_.Table(0, r, row, kTableFullSpeed, 1.0f);  // the material, not the speed
 				}
 			}
 			const float skid = fabsf(car.tireSkid[w]), slip = fabsf(car.tireSlip[w]);
@@ -1135,10 +1154,13 @@ class ModernRumbleCore
 			if (_finite(slip) && slip > spinMax)
 				spinMax = slip;
 		}
+		// the material under the tires (0 = smooth tarmac .. 1 = dirt, gravel), independent of the speed:
+		// the PS2 rolling tables read at their full speed end (0.1 rumble strips .. 1.5 dirt), or the
+		// roughness of the surface type (Underground). How it is felt comes from the speed, below.
 		if (rows && car.tireCount > 0)
-			rough = Clamp01(tables_.GroupLevel(0, &roughRate) / 1.2f);  // 0.1 rumble strips .. 1.5 dirt at full speed
+			rough = Clamp01(tables_.GroupLevel(0, &roughRate) / 1.2f);
 		else if (car.surface > 0.01f)
-			rough = Clamp01(car.surface) * (0.35f + 0.65f * Clamp01(speed / 25.0f));
+			rough = Clamp01(car.surface);
 		const float roadRough = rough;  // before the dead zone: paint, seams, kerbs
 
 		// road edges, paint and kerbs: the tires do not all share one surface, or one of them just
@@ -1188,6 +1210,40 @@ class ModernRumbleCore
 		}
 		surfaceChange_ = false;
 
+		// the ground: how loose it is (0 = a road surface .. 1 = dirt, gravel) and, on a road, how coarse
+		// its grain is (0 = smooth tarmac .. 1 = concrete, seams, worn paint). The tables give road
+		// seams, concrete and paint a low level (~0.12); every layer below is shaped by it
+		if (rows)
+		{
+			// the road itself is muted: the material the car lives on is learnt while driving (it follows a
+			// smoother surface in a second, a rougher one only over half a minute, and never takes real
+			// off-road ground as "road"), so a track's own tarmac stays silent and only what is clearly
+			// rougher than it is felt
+			if (speed > 5.0f)
+			{
+				roadBase_ += (roadRough - roadBase_) * (1.0f - expf(-dt / (roadRough < roadBase_ ? 1.0f : 30.0f)));
+				roadBase_ = roadBase_ > 0.4f ? 0.4f : roadBase_;
+			}
+			const float zone = roadBase_ + 0.12f > 0.35f ? roadBase_ + 0.12f : 0.35f;
+			rough            = Clamp01((roadRough - zone) / (1.0f - zone));
+		}
+		else
+			rough = Clamp01((rough - 0.2f) / 0.8f);
+		// a new material settles instead of flickering (fast in, slower out)
+		roughSm_ += (rough - roughSm_) * (1.0f - expf(-dt / (rough > roughSm_ ? 0.1f : 0.35f)));
+		const float material = roughSm_ > 0.02f ? roughSm_ : 0.0f;
+		float grain = 0.0f;
+		if (rows)
+		{
+			const float zone = roadBase_ + 0.12f > 0.35f ? roadBase_ + 0.12f : 0.35f;
+			grain            = Clamp01(roadRough / zone);
+		}
+		else
+			grain = Clamp01(roadRough / 0.2f);
+		ground_.loose = material;
+		ground_.grain += (grain - ground_.grain) * (1.0f - expf(-dt / 0.3f));
+
+
 		// sliding: the sideways speed of the car; a grip corner stays under ~4 degrees
 		float slideSpeed = skidMax;
 		if (car.slipAngle >= 0.0f)
@@ -1221,8 +1277,9 @@ class ModernRumbleCore
 
 		// every layer starts as a soft buzz on the small motor and crossfades into the big motor
 		// (heavier, deeper) only when it becomes extreme
-		XInputFFB_Texture(kTexCorner, corner > 0.0f ? (0.02f + 0.09f * corner + 0.14f * Smooth(0.7f, 1.0f, corner)) * road : 0.0f,
-		                  Blend(corner, 0.6f, 0.95f, 0.45f), 18.0f + 14.0f * corner + 8.0f * s, 0.4f, 0.6f);
+		// the tire load hum belongs to grip: loose ground carries less load and hums lower
+		XInputFFB_Texture(kTexCorner, corner > 0.0f ? (0.02f + 0.09f * corner + 0.14f * Smooth(0.7f, 1.0f, corner)) * road * (1.0f - 0.5f * ground_.loose) : 0.0f,
+		                  GroundSharp(Blend(corner, 0.6f, 0.95f, 0.45f)), (18.0f + 14.0f * corner + 8.0f * s) * GroundRate(), 0.4f, GroundNoise(0.6f));
 
 		// scraping walls and traffic: a clear, constant, rough grinding for as long as the car rubs,
 		// on the motor of the side that touches (left = big motor, right = small motor), on both when
@@ -1239,54 +1296,68 @@ class ModernRumbleCore
 			const float k    = Clamp01(car.kerbWheels / 4.0f);
 			float       rate = speed * 1.6f;
 			rate             = rate < 8.0f ? 8.0f : (rate > 38.0f ? 38.0f : rate);
-			XInputFFB_Texture(kTexRoad, (0.1f + 0.12f * k) * road * move, Blend(k, 0.5f, 0.75f, 0.45f), rate, 0.8f, 0.15f);
+			XInputFFB_Texture(kTexRoad, (0.1f + 0.12f * k) * road * move * (0.55f + 0.45f * Clamp01(speed / 25.0f)), Blend(k, 0.5f, 0.75f, 0.45f), rate, 0.8f,
+			                  0.15f);
 			kerbTime_ += dt;
 		}
 		else
-			XInputFFB_Texture(kTexRoad, split ? (0.04f + 0.12f * Clamp01(roadRough / 0.4f)) * road * move : 0.0f, 0.9f,
-			                  roughRate > 0.0f ? 6.0f + roughRate * 4.0f : 12.0f + 10.0f * s, 0.6f, 0.6f);
-
-		// rough ground (dirt, grass, gravel, cobbles): clearly marked, irregular, the rate of the PS2
-		// table (1-4 Hz pulses) sped up a little; light ground on the small motor, heavy ground on the
-		// big one. The tables give road seams, concrete and paint a low level (~0.12): smooth road
-		rough = Clamp01((rough - 0.2f) / 0.8f);
-		float roughSharp = Blend(rough, 0.2f, 0.7f, 0.2f);
-		if (rows)
 		{
-			// the surface tables (Most Wanted .. Undercover) change level from frame to frame: hold the
-			// level steady (fast in, slower out) so a new surface settles instead of flickering, and
-			// start every real off-road surface as a blend of both motors that goes deep quickly
-			// the road itself is muted: the level of the surface the car lives on is learnt (it follows a
-			// smoother surface in a second, a rougher one only over half a minute), so a track's own
-			// tarmac stays silent and only what is clearly rougher than it is felt
-			roadBase_ += (roadRough - roadBase_) * (1.0f - expf(-dt / (roadRough < roadBase_ ? 1.0f : 30.0f)));
-			const float zone = roadBase_ + 0.12f > 0.35f ? roadBase_ + 0.12f : 0.35f;
-			rough            = zone < 0.95f ? Clamp01((roadRough - zone) / (1.0f - zone > 0.4f ? 1.0f - zone : 0.4f)) : 0.0f;
-			roughSm_ += (rough - roughSm_) * (1.0f - expf(-dt / (rough > roughSm_ ? 0.1f : 0.35f)));
-			rough      = roughSm_ > 0.02f ? roughSm_ : 0.0f;
-			roughSharp = Blend(rough, 0.0f, 0.5f, 0.15f);
+			// tires on different surfaces (paint, road edges): a light grain whose rate is the speed
+			float rate = 4.0f + speed * 0.8f;
+			rate       = rate > 40.0f ? 40.0f : rate;
+			XInputFFB_Texture(kTexRoad, split ? (0.04f + 0.12f * Clamp01(roadRough / 0.4f)) * road * move * (0.5f + 0.5f * s) : 0.0f, 0.9f, rate, 0.6f, 0.6f);
 		}
-		if (rough > 0.0f)
+
+
+		// rough ground: the car rolls over the material. Standing still nothing happens, crawling gives
+		// slow, separate bumps, speed turns them into a dense shake (the bump rate is the speed over the
+		// spacing of the bumps, coarse ground has them farther apart); the strength grows quickly at low
+		// speed and levels off; heavy ground is deep, light ground and high speed are crisper
+		const float roll = Clamp01((speed - 0.3f) / 24.0f);  // ~85 km/h for the full strength
+		const float feel = Feel(speed);
+		if (material > 0.0f && feel > 0.0f)
 		{
-			const float rate = roughRate > 0.0f ? 3.0f + roughRate * 3.0f : 6.0f + 14.0f * s;
-			XInputFFB_Texture(kTexRough, (0.1f + 0.5f * rough) * road, roughSharp, rate, 0.75f, 0.7f);
-			if (!loggedRough_)
+			const float spacing = 0.45f + 1.1f * material;  // metres between bumps: gravel .. rutted dirt
+			float       rate    = speed / spacing;
+			rate                = rate < 0.8f ? 0.8f : (rate > 45.0f ? 45.0f : rate);
+			const float sharp   = Clamp01(0.6f - 0.45f * material + 0.3f * roll);
+			const float depth   = 0.85f - 0.3f * roll;      // separate bumps when slow, a dense shake when fast
+			XInputFFB_Texture(kTexRough, (0.08f + 0.5f * material) * feel * road, sharp, rate, depth, 0.7f);
+			if (!loggedRough_ && speed > 3.0f)
 			{
 				loggedRough_ = true;
-				char msg[96];
-				sprintf_s(msg, "Modern rumble: first rough surface (%.2f, %.1f Hz)", rough, rate);
+				char msg[112];
+				sprintf_s(msg, "Modern rumble: first rough surface (material %.2f at %.1f m/s, %.1f Hz)", material, speed, rate);
 				XInputFFB_Log(msg);
 			}
 		}
 		else
 			XInputFFB_Texture(kTexRough, 0.0f, 0.28f, 0.0f, 0.0f, 0.0f);
+		rough = material;
+
+		// tarmac: the fine grain of the aggregate and the joints, a faint hiss on the small motor that
+		// is not there at city speed and rises towards top speed; coarser road (concrete, seams, worn
+		// paint) is a little stronger and grittier. It hands over to the rough layer on loose ground
+		const float onRoad = 1.0f - Clamp01(material * 3.0f);
+		const float hiss   = roll * roll;  // well under the other layers until the car is fast
+		if (cfg.asphalt > 0.0f && onRoad > 0.0f && hiss > 0.002f)
+		{
+			float rate = speed / (0.12f + 0.25f * ground_.grain);  // aggregate .. slab joints
+			rate       = rate > 60.0f ? 60.0f : (rate < 4.0f ? 4.0f : rate);
+			XInputFFB_Texture(kTexAsphalt, (0.05f + 0.08f * ground_.grain) * hiss * onRoad * road * cfg.asphalt, 0.95f - 0.1f * ground_.grain, rate, 0.35f, 0.8f);
+		}
+		else
+			XInputFFB_Texture(kTexAsphalt, 0.0f, 0.95f, 0.0f, 0.0f, 0.0f);
 
 		// sliding: barely there while the car just steps out, a hard grinding of both motors in an
 		// extreme drift; burnout: the tires fighting for grip, deep once it is a real burnout
-		XInputFFB_Texture(kTexSlide, slide > 0.0f ? (0.03f + 0.2f * slide + 0.35f * Smooth(0.5f, 1.0f, slide)) * road : 0.0f, Blend(slide, 0.45f, 0.92f, 0.25f),
-		                  22.0f + 18.0f * slide, 0.35f + 0.2f * slide, 0.85f);
-		XInputFFB_Texture(kTexSpin, burn > 0.0f ? (0.04f + 0.2f * burn + 0.3f * Smooth(0.5f, 1.0f, burn)) * road : 0.0f, Blend(burn, 0.4f, 0.85f, 0.2f),
-		                  14.0f + 16.0f * burn, 0.5f, 0.9f);
+		// on tarmac a slide is a crisp tire scrub, on loose ground the tires dig and spray: slower,
+		// deeper, rougher; the faster the tires sweep over the ground, the denser it gets
+		const float sweep = 0.75f + 0.25f * Feel(slideSpeed > speed ? slideSpeed : speed);
+		XInputFFB_Texture(kTexSlide, slide > 0.0f ? (0.03f + 0.2f * slide + 0.35f * Smooth(0.5f, 1.0f, slide)) * road : 0.0f, GroundSharp(Blend(slide, 0.45f, 0.92f, 0.25f)),
+		                  (22.0f + 18.0f * slide) * GroundRate() * sweep, 0.35f + 0.2f * slide, GroundNoise(0.85f));
+		XInputFFB_Texture(kTexSpin, burn > 0.0f ? (0.04f + 0.2f * burn + 0.3f * Smooth(0.5f, 1.0f, burn)) * road : 0.0f, GroundSharp(Blend(burn, 0.4f, 0.85f, 0.2f)),
+		                  (14.0f + 16.0f * burn) * GroundRate(), 0.5f, GroundNoise(0.9f));
 		if (burn > 0.3f)
 			burnTime_ += dt;
 
@@ -1299,6 +1370,19 @@ class ModernRumbleCore
 		}
 
 		Engine(car, cfg, speed, dt, now, settling);
+
+		// triggers: the brake under the left finger (from the deceleration the brakes really give, a
+		// kick when they are stamped on), traction under the right one (wheelspin, burnouts, limiter)
+		if (cfg.triggers > 0.0f)
+		{
+			float tl = brake;
+			if (now - lastStomp_ < 0.12)
+				tl = tl > 0.9f ? tl : 0.9f;
+			float tr = burn > spin * 0.8f ? burn : spin * 0.8f;
+			if (limiter_ && tr < 0.45f)
+				tr = 0.45f;
+			XInputFFB_Triggers(tl * cfg.triggers, tr * cfg.triggers);
+		}
 
 		if (cfg.log && now - lastDump_ > 2.0 && speed > 1.0f)
 		{
@@ -1474,11 +1558,11 @@ class ModernRumbleCore
 		if (speed < 10.0f || airborne_)
 			return;
 		XINPUT_STATE st = {};
-		if (padIndex_ < 0 || XInputGetState(static_cast<DWORD>(padIndex_), &st) != ERROR_SUCCESS)
+		if (padIndex_ < 0 || PadGetState(static_cast<DWORD>(padIndex_), &st) != ERROR_SUCCESS)
 		{
 			padIndex_ = -1;
 			for (DWORD i = 0; i < 4; ++i)
-				if (XInputGetState(i, &st) == ERROR_SUCCESS)
+				if (PadGetState(i, &st) == ERROR_SUCCESS)
 				{
 					padIndex_ = static_cast<int>(i);
 					break;
@@ -1511,6 +1595,21 @@ class ModernRumbleCore
 	// sharpness of a layer by its level: soft (small motor) until `from`, then a smooth crossfade
 	// to hard (big motor) at full level
 	static float Blend(float level, float from, float soft, float hard) { return soft + (hard - soft) * Smooth(from, 1.0f, level); }
+
+	// how fast the car moves over the ground, as felt: nothing standing still, quick at low speed,
+	// levelling off at ~85 km/h
+	static float Feel(float speed)
+	{
+		const float r = ConsoleRumbleCore::Clamp01((speed - 0.3f) / 24.0f);
+		return sqrtf(r);
+	}
+
+	// the ground shapes every tire layer: loose ground (dirt, grass, gravel) gives way, so it is
+	// slower, deeper and more irregular, and it soaks up hits
+	float GroundRate() const { return 1.0f - 0.45f * ground_.loose; }
+	float GroundSharp(float sharp) const { return ConsoleRumbleCore::Clamp01(sharp - 0.3f * ground_.loose); }
+	float GroundNoise(float noise) const { return ConsoleRumbleCore::Clamp01(noise + 0.15f * ground_.loose); }
+	float GroundDamp() const { return 1.0f - 0.3f * ground_.loose; }
 
 	// a velocity vector that does not match the car's speed is not the car's velocity
 	static bool VelocityMatches(const float* v, float speed)
@@ -1557,6 +1656,11 @@ class ModernRumbleCore
 	int              lastSurfId_[4]      = {-1, -1, -1, -1};
 	float            lastResidual_       = 0.0f;
 	float            roughSm_            = 0.0f;
+	struct
+	{
+		float loose = 0.0f;  // 0 = a road surface .. 1 = dirt, gravel (after the road's own level is muted)
+		float grain = 0.0f;  // on a road: 0 = smooth tarmac .. 1 = concrete, seams, worn paint
+	} ground_;
 	bool             sawNegSide_         = false;
 	bool             sawPosSide_         = false;
 	float            lastSide_           = 0.0f;
@@ -1572,6 +1676,7 @@ class ModernRumbleCore
 	int              knocks_             = 0;  // light obstacles knocked away (log)
 	bool             stompArmed_         = false;
 	int              stomps_             = 0;  // hard brake applications (log)
+	double           lastStomp_          = -1.0;
 	float            brakeTime_          = 0.0f;
 	double           lastLaunch_         = 0.0;
 	int              launches_           = 0;

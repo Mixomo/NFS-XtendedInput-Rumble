@@ -1,6 +1,6 @@
 # Need for Speed - Xtended Input
 
-XInput controller support for the Need for Speed games by Black Box, in one repository:
+Controller support for the Need for Speed games by Black Box, in one repository. Xbox, DualShock 4, DualSense, Switch Pro and most other controllers work and rumble (through SDL3, with XInput as a fallback):
 
 | Game | Plugin | Rumble |
 | --- | --- | --- |
@@ -16,30 +16,63 @@ XInput controller support for the Need for Speed games by Black Box, in one repo
 
 This repository is based on the Xtended Input plugins by Lovro Pleše (xan1242): [NFS-XtendedInput](https://github.com/xan1242/NFS-XtendedInput) and [NFSU-XtendedInput](https://github.com/xan1242/NFSU-XtendedInput).
 
-For a few years now, the original author has announced a major rewrite of the projects, **This repository is not that rewrite.** It does only three things:
+For a few years now, the original author has announced a major rewrite of the projects, **This repository is not that rewrite.** It does only four things:
 
 - puts the author's two projects together in a single repository and solution (with a one-click `build.bat`);
-- adds rumble support for XInput controllers;
+- adds rumble support;
+- reads the controllers through SDL3, so PlayStation, Nintendo and generic pads work and rumble without a wrapper;
 - fixes the engine sound of Underground 2 at high frame rates.
 
-Everything else is left as it was in the original projects: input handling, button mappings, button icons, menus and configuration. All credit for the base plugins goes to the original authors (see [Credits](#credits)).
+Everything else is left as it was in the original projects: button mappings, button icons, menus and configuration. All credit for the base plugins goes to the original authors (see [Credits](#credits)).
 
 The documentation of the original plugins (features, default mappings, keyboard controls, Windows 7 builds) is kept in [docs/README-NFS.md](docs/README-NFS.md) and [docs/README-NFSU.md](docs/README-NFSU.md).
 
 ## What is new
 
-### Rumble on XInput controllers
+### Any controller through SDL3
 
-The PC versions only drive DirectInput force feedback (mostly steering wheels), so Xbox pads and virtual XInput pads never vibrate. The plugins now generate the rumble from the game:
+The original plugins read the pads through XInput, so only Xbox controllers (or wrappers that pretend to be one, such as DS4Windows or Steam Input) worked. The plugins now read them through [SDL3](https://libsdl.org): Xbox 360 / One / Series, DualShock 4, DualSense, Switch Pro, 8BitDo and most other pads work directly, rumble included, up to 4 at a time.
+
+Nothing changes for the game code: SDL3 runs on its own thread and the plugins see every pad as an Xbox pad with the same layout (Cross / B = A, Circle / A = B, Square / Y = X, Triangle / X = Y, Share / - = Back, Options / + = Start). Pads take the player slots in the order they are connected.
+
+`SDL3.dll` ships in the package next to the plugin (`scripts\SDL3.dll`) and is loaded when the game starts. It is chosen with `Backend` in the `[Input]` section of the ini:
+
+```ini
+[Input]
+Backend = Auto   ; Auto = SDL3, or XInput when SDL3.dll is missing or fails to start; SDL = SDL3 only; XInput = Xbox / XInput pads only (the original behaviour)
+```
+
+With `Auto` nothing is lost: without `SDL3.dll` the plugins behave exactly like before. If you use DS4Windows, Steam Input or another wrapper that creates a virtual Xbox pad, either close it or hide the real pad from games (HidHide), otherwise the same pad is seen twice; or set `Backend = XInput` to keep using the wrapper.
+
+What SDL3 adds on top of the pads themselves:
+
+- **Button icons that follow the pad** (`[Icons] AutoIcons = 1`, default; Underground, Most Wanted, Carbon, ProStreet): SDL3 tells what kind of pad is in use, and the icons switch to Xbox, PlayStation or (MW, Carbon, ProStreet) Switch as soon as it is used. Within a family `ControllerIconMode` still picks the generation (PS3 or PS4, Xbox One or 360); pads SDL3 cannot name, and every pad with the XInput backend, use `ControllerIconMode` as before. Underground 2 takes its icons from the Widescreen Fix and is not affected.
+- **Trigger haptics** (`[Rumble] TriggerStrength = 1.0`, default; 0 = off; modern rumble only): the left trigger is the brake, the right trigger the traction.
+  - Xbox One / Series pads: the impulse trigger motors. The left one rumbles as the brakes bite harder and kicks when they are stamped on; the right one with wheelspin, burnouts and the rev limiter.
+  - DualSense: adaptive triggers. During a race the left trigger becomes a firm brake pedal that stiffens with the braking and shudders when the brakes bite; the right trigger stays free and vibrates with wheelspin, burnouts and the rev limiter. In menus and pauses both triggers are released.
+  - Other pads (DualShock 4, Switch Pro, Xbox 360) have no trigger motors and ignore it.
+
+> The trigger haptics could not be tested on real hardware: they were written for the Xbox One / Series and DualSense controllers but only a DualShock 4 was available. They switch themselves off on a pad that rejects them.
+
+### Rumble
+
+The PC versions only drive DirectInput force feedback (mostly steering wheels), so gamepads never vibrate. The plugins now generate the rumble from the game:
 
 - **Underground 1/2**: both PC executables still run the complete rumble engine of the console versions; only the step that sends the level to the pad is empty on PC. The plugin reads that level. The game's force-feedback effects can also be mixed in through a synthetic DirectInput force-feedback device.
 - **Most Wanted, Carbon, ProStreet, Undercover**: the player's car is read every frame (speed, tires on the ground, the road surface under each tire, tire slip) and fed to a port of the PS2 rumble engine, using the surface tables the PC executables still ship. Undercover also plays the Xbox 360 `ControllerRumble` impact message the PC port still raises.
 
 Two styles, selected with `ModernRumble` in the `[Rumble]` section of the ini:
 
-- `ModernRumble = 1` (default): two-motor haptics, the same in every game. Driving straight and steady on tarmac is silent; every layer starts soft on the small (right, high frequency) motor and crossfades into the big (left, low frequency) motor only when it gets extreme. The pad reacts to what the car does:
+- `ModernRumble = 1` (default): two-motor haptics, the same in every game. Every layer starts soft on the small (right, high frequency) motor and crossfades into the big (left, low frequency) motor only when it gets extreme.
+
+  Everything is felt through the ground. Each frame, three things combine into every layer: the material under the tires (how loose and how coarse it is: tarmac, concrete, paint, cobbles, gravel, grass, dirt), the car's speed over it, and what the tires are doing on it (rolling, gripping in a corner, braking, sliding, spinning, landing). No surface is a fixed buzz:
+  - standing still the ground is silent; its texture grows with the speed, and its rate is the speed over the spacing of its bumps;
+  - tarmac has a faint, fine grain on the small motor that is not there at city speed and rises towards top speed, a little grittier on concrete, seams and worn road (`AsphaltStrength`, 0 = silent tarmac);
+  - loose ground makes every tire layer slower, deeper and more irregular: a slide on tarmac is a crisp scrub, on dirt the tires dig and spray; braking on tarmac is a firm, quick pulsing, on dirt a rough shudder; corners hum less because loose ground carries less load; bumps and landings are softened by it.
+
+  The pad reacts to what the car does:
   - cornering and sliding (lateral acceleration, the slip angle of the tires, heading against direction of travel), burnouts (wheelspin, or a revved out engine at a standstill);
-  - the road: surface changes, road edges and paint, kerbs and rumble strips, rough ground, big suspension hits (asphalt itself stays muted);
+  - the road: surface changes, road edges and paint, kerbs and rumble strips, big suspension hits, and rough ground: crawling gives slow, separate bumps that become a dense shake with speed; the strength grows quickly at low speed and then levels off, heavy ground stays deep on the big motor and fast or light ground gets crisper;
   - braking, by how hard the trigger is pressed: soft for a gentle stop, deep and pulsing when the brakes bite, a jolt when they are stamped on;
   - walls and traffic: crashes and landings hit both motors hard; scraping along a wall is a constant, rough grinding; side hits and scrapes go to the motor on the side that touches (left = big motor, right = small motor). The side comes from the jump in the car's sideways speed, and its sign is learnt from the left stick while cornering at speed;
   - light obstacles knocked away (signs, cones, fences): a short, dry knock;
@@ -48,7 +81,7 @@ Two styles, selected with `ModernRumble` in the `[Rumble]` section of the ini:
   Most Wanted, Carbon, ProStreet and Undercover read the engine from the game's IEngine and the gear shifts from ITransmission. Underground 1/2 read the same data the PS2 rumble events of the car were built from: the drivetrain's engine (rpm against the car's redline, nitrous, rev limiter on UG2), the gearbox shift timer, the surface type and the slip of each tire, and the car's heading against its direction of travel.
 - `ModernRumble = 0`: PS2 accurate rumble. Underground 1/2 play the level of the game's own console engine, with the big motor following it and the small motor switched on above 128 like the DualShock 2 driver of the PS2 builds. Most Wanted, Carbon and Undercover use a port of their PS2 engine (only the big motor). ProStreet uses a port of its own PS2 engine: the game still calls the PS2 rumble methods (tire slip, slip angle, skid, boost, hits), which are empty on PC; the plugin fills them in with the PS2 code and mixes them like the PS2 build (big motor = strongest of slip, skid, crash, boost and hit). Until the game calls them, the MW style engine is used.
 
-`ImpactStrength`, `LandingStrength`, `RoadStrength`, `EngineStrength`, `Strength` and the motor settings tune it; `Log = 1` writes a diagnostic log next to the plugin, including what the modern engine reads from the car every 2 seconds. ProStreet requires the 1.1 executable.
+`ImpactStrength`, `LandingStrength`, `RoadStrength`, `AsphaltStrength`, `EngineStrength`, `TriggerStrength`, `Strength` and the motor settings tune it; `Log = 1` writes a diagnostic log next to the plugin, including what the modern engine reads from the car every 2 seconds. ProStreet requires the 1.1 executable.
 
 ### Underground 2: engine sound at high frame rates
 
@@ -73,7 +106,8 @@ If another mod has already taken over the same call in the executable, the plugi
 | `src/` | MW / Carbon / ProStreet / Undercover / World plugin |
 | `data/` | Configs, button textures and packaging scripts for `src/` |
 | `NFSU/` | Underground / Underground 2 plugin, its configs and button textures |
-| `shared/` | Code used by both plugins: XInput rumble engine and force-feedback bridge |
+| `shared/` | Code used by both plugins: controller backend (SDL3 / XInput), rumble engine and force-feedback bridge |
+| `deps/SDL3/` | SDL 3 headers and the 32-bit `SDL3.dll` (official release, zlib license); see `deps/SDL3/VERSION.txt` |
 | `docs/` | Original documentation |
 
 ## Building
@@ -160,16 +194,17 @@ C:\Games\NFSC\scripts\NFS_XtendedInput.asi
 C:\Games\NFSC\scripts\NFS_XtendedInput.ini
 C:\Games\NFSC\scripts\NFS_XtendedInput.default.ini
 C:\Games\NFSC\scripts\nfs_cursor.cur
+C:\Games\NFSC\scripts\SDL3.dll
 ```
 
-Underground 1/2 only need `scripts\NFSU_XtendedInput.asi` and `scripts\NFSU_XtendedInput.ini`.
+Underground 1/2 only need `scripts\NFSU_XtendedInput.asi`, `scripts\NFSU_XtendedInput.ini` and `scripts\SDL3.dll`.
 
-When you update over an older install, keep your own `NFS_XtendedInput.ini` / `NFSU_XtendedInput.ini` if you changed it, but copy the `[Rumble]` section from the new one: older inis do not have it, and rumble then runs with the defaults.
+When you update over an older install, keep your own `NFS_XtendedInput.ini` / `NFSU_XtendedInput.ini` if you changed it, but copy the `[Rumble]` section, the `Backend` line of `[Input]` and the `AutoIcons` line of `[Icons]` from the new one: older inis do not have them, and the plugin then runs with the defaults (rumble on, `Backend = Auto`, `AutoIcons = 1`, `TriggerStrength = 1.0`).
 
 ### 3. Check it works
 
 1. Connect the controller and start the game. The menus should show the controller's button icons and respond to the pad.
-2. For rumble, set `Log = 1` in the `[Rumble]` section of the ini and play a race. The plugin writes `scripts\NFS_XtendedInput_Rumble.log` (Underground: `scripts\NFSU_XtendedInput_Rumble.log`). `Rumble output -> XInput controller 0` means it found the pad, and `Modern rumble active` means it is reading the car. Set `Log = 0` again afterwards.
+2. For rumble, set `Log = 1` in the `[Rumble]` section of the ini and play a race. The plugin writes `scripts\NFS_XtendedInput_Rumble.log` (Underground: `scripts\NFSU_XtendedInput_Rumble.log`). `PadInput: SDL 3.x.x ready` and `PadInput: controller 0 connected: <name>` mean SDL3 found the pad, `Rumble output -> SDL3 controller 0` (or `XInput controller 0` with the XInput backend) means the rumble goes to it, and `Modern rumble active` means it is reading the car. Set `Log = 0` again afterwards.
 
 If nothing happens:
 
@@ -177,10 +212,12 @@ If nothing happens:
 - The game does not start, or shows an error about `MSVCP140.dll` / `VCRUNTIME140.dll`: install the x86 Visual C++ Redistributable.
 - Button remaps have no effect: disable UAC virtualization or run the game as administrator (see [docs/README-NFS.md](docs/README-NFS.md#button-mappings--configuration)).
 - The game crashes at start or when a race begins, or the controls or rumble behave wrongly: check that the executable is the version in the table above.
+- A PlayStation or Nintendo pad does nothing: check that `scripts\SDL3.dll` is there and the log says `SDL 3.x.x ready`; `SDL3.dll not found, using XInput` means it is missing.
+- Every input happens twice, or the pad shows up as two players: a wrapper (DS4Windows, Steam Input) is also presenting it as an Xbox pad. Close the wrapper or set `Backend = XInput`.
 
 ### Uninstalling
 
-Delete `scripts\NFS_XtendedInput.*` (or `scripts\NFSU_XtendedInput.*`) and `GLOBAL\XtendedInputButtons.tpk`. Remove the ASI loader's `.dll` only if no other mod needs it.
+Delete `scripts\NFS_XtendedInput.*` (or `scripts\NFSU_XtendedInput.*`), `scripts\SDL3.dll` and `GLOBAL\XtendedInputButtons.tpk`. Remove the ASI loader's `.dll` only if no other mod needs it.
 
 ## Credits
 
@@ -189,7 +226,8 @@ Delete `scripts\NFS_XtendedInput.*` (or `scripts\NFSU_XtendedInput.*`) and `GLOB
 - AeroWidescreen and ThirteenAG - button icons
 - LINK/2012 - injector
 - pulzed - mINI
+- Sam Lantinga and the SDL contributors - SDL3
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). SDL3 (`deps/SDL3`, `SDL3.dll`) is under the zlib license, see `deps/SDL3/LICENSE.txt` (shipped in the packages as `SDL3 LICENSE.txt`).

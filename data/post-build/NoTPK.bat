@@ -11,6 +11,8 @@ MKDIR ".Release Packages\%BuildType%-%GameName%\scripts"
 :: Summon the binary
 echo Copying the binary
 COPY /Y "src\%BuildType%-%GameName%\NFS_XtendedInput.asi" ".Release Packages\%BuildType%-%GameName%\scripts"
+COPY /Y "deps\SDL3\dll\SDL3.dll" ".Release Packages\%BuildType%-%GameName%\scripts"
+COPY /Y "deps\SDL3\LICENSE.txt" ".Release Packages\%BuildType%-%GameName%\SDL3 LICENSE.txt"
 :: Summon text files
 echo Summoning text files
 COPY /Y "data\Config-%GameName%\NFS_XtendedInput.ini" ".Release Packages\%BuildType%-%GameName%\scripts"

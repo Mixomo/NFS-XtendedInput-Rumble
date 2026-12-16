@@ -804,6 +804,7 @@
   <ItemGroup>
     <ClInclude Include="Definitions.h" />
     <ClInclude Include="..\shared\XInputFFBBridge.h" />
+    <ClInclude Include="..\shared\PadInput.h" />
     <ClInclude Include="..\shared\XInputFFBConsole.h" />
     <ClInclude Include="Main.hpp" />
     <ClInclude Include="NFS_XtendedInput.h" />
@@ -841,6 +842,10 @@
     <ClCompile Include="_win32\dllmain.cpp" />
     <ClCompile Include="..\shared\XInputFFBBridge.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\shared\PadInput.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\deps\SDL3\include;$(ProjectDir)..\shared;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>

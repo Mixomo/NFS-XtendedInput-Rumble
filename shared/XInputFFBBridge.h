@@ -64,7 +64,7 @@ void XInputFFB_SynthSetSource(int source, float low, float high);
 
 // One shot event with an attack / hold / release envelope (milliseconds).
 void XInputFFB_Event(float strength, float sharpness, float attackMs, float holdMs, float releaseMs);
-// Continuous texture `id` (0..7); refresh it at least every 150 ms. `rateHz`/`depth` modulate its
+// Continuous texture `id` (0..11); refresh it at least every 150 ms. `rateHz`/`depth` modulate its
 // level (rumble strips, gravel grain, engine wobble), `noise` makes the modulation irregular.
 void XInputFFB_Texture(int id, float strength, float sharpness, float rateHz, float depth, float noise);
 // Console (PS2 / Black Box) rumble level, 0..255: the single actuator level the console versions
@@ -76,6 +76,10 @@ void XInputFFB_ConsoleLevel(float level);
 // false: the console level only drives the big motor (Most Wanted / Carbon / Undercover on the PS2
 // never started the small one); default true (Underground 1/2)
 void XInputFFB_SetConsoleSmallMotor(bool enabled);
+// Trigger haptics (0..1): left = brake, right = traction (wheelspin, rev limiter). Played on the
+// impulse triggers of Xbox One / Series pads and the adaptive triggers of the DualSense (SDL3
+// backend); refresh at least every 150 ms while a race runs, stop refreshing to switch them off.
+void XInputFFB_Triggers(float left, float right);
 // Ready made layered events shared by every game.
 void XInputFFB_Impact(float intensity);
 void XInputFFB_Landing(float intensity);

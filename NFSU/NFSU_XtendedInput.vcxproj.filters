@@ -2,6 +2,7 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="..\shared\XInputFFBBridge.cpp" />
+    <ClCompile Include="..\shared\PadInput.cpp" />
     <ClCompile Include="dllmain.cpp" />
     <ClCompile Include="stdafx.cpp" />
   </ItemGroup>
@@ -14,6 +15,7 @@
     <ClInclude Include="NFSU_XtendedInput_VKHash.h" />
     <ClInclude Include="NFSU_XtendedInput_XInputConfig.h" />
     <ClInclude Include="..\shared\XInputFFBBridge.h" />
+    <ClInclude Include="..\shared\PadInput.h" />
     <ClInclude Include="..\shared\XInputFFBConsole.h" />
     <ClInclude Include="NFSU_ConsoleRumble.h" />
     <ClInclude Include="stdafx.h" />

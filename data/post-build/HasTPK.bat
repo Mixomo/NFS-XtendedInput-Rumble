@@ -12,6 +12,8 @@ MKDIR ".Release Packages\%BuildType%-%GameName%\scripts"
 :: Summon the binary
 echo Copying the binary
 COPY /Y "src\%BuildType%-%GameName%\NFS_XtendedInput.asi" ".Release Packages\%BuildType%-%GameName%\scripts"
+COPY /Y "deps\SDL3\dll\SDL3.dll" ".Release Packages\%BuildType%-%GameName%\scripts"
+COPY /Y "deps\SDL3\LICENSE.txt" ".Release Packages\%BuildType%-%GameName%\SDL3 LICENSE.txt"
 :: Generate the TPK ini
 echo Generating the TPK ini
 CALL "data\XtendedInputButtons\TpkIniGen.bat" "data\XtendedInputButtons" "data\XtendedInputButtons\8A69054A.ini"

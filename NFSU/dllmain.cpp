@@ -18,6 +18,7 @@
 #include "includes\injector\injector.hpp"
 #include "includes\IniReader.h"
 #include "XInputFFBBridge.h"
+#include "PadInput.h"
 
 #ifdef XINPUT_OLD
 #include <XInput.h>
@@ -1493,11 +1494,27 @@ void InitCustomKBInput()
 	}
 }
 
+#ifdef GAME_UG
+// [Icons] AutoIcons: Xbox or PlayStation icons from the pad in use (SDL3 tells its kind); pads SDL3
+// cannot name, or XInput pads, use the ini choice
+bool         bAutoIcons            = true;
+unsigned int ControllerIconModeIni = 0;
+void AutoIconsFromPad(DWORD slot)
+{
+	if (!bAutoIcons)
+		return;
+	const int type = PadInput_GetType(slot);
+	ControllerIconMode = type == PAD_TYPE_PLAYSTATION ? CONTROLLERICON_PS4 : (type == PAD_TYPE_XBOX ? CONTROLLERICON_XBOXONE : ControllerIconModeIni);
+}
+#else
+inline void AutoIconsFromPad(DWORD) {}
+#endif
+
 HRESULT UpdateControllerState()
 {
 	DWORD dwResult;
 
-	dwResult = XInputGetState(0, &g_Controllers[0].state);
+	dwResult = PadGetState(0, &g_Controllers[0].state);
 
 	if (dwResult == ERROR_SUCCESS)
 	{
@@ -1524,7 +1541,10 @@ HRESULT UpdateControllerState()
 		}
 
 		if (g_Controllers[0].state.Gamepad.wButtons || g_Controllers[0].state.Gamepad.sThumbLX || g_Controllers[0].state.Gamepad.sThumbLY || g_Controllers[0].state.Gamepad.sThumbRX || g_Controllers[0].state.Gamepad.sThumbRY || g_Controllers[0].state.Gamepad.bRightTrigger || g_Controllers[0].state.Gamepad.bLeftTrigger)
+		{
 			LastControlledDevice = LASTCONTROLLED_CONTROLLER;
+			AutoIconsFromPad(0);
+		}
 
 	}
 	else
@@ -1533,7 +1553,7 @@ HRESULT UpdateControllerState()
 		*(int*)DEVICE_COUNT_ADDR = 1;
 	}
 
-	dwResult = XInputGetState(1, &g_Controllers[1].state);
+	dwResult = PadGetState(1, &g_Controllers[1].state);
 
 	if (dwResult == ERROR_SUCCESS)
 	{
@@ -1990,6 +2010,8 @@ void InitConfig()
 	bAllowTwoPlayerKB = inireader.ReadInteger("Input", "AllowTwoPlayerKB", 0);
 #ifdef GAME_UG
 	ControllerIconMode = inireader.ReadInteger("Icons", "ControllerIconMode", 0);
+	ControllerIconModeIni = ControllerIconMode;
+	bAutoIcons = inireader.ReadInteger("Icons", "AutoIcons", 1) != 0;
 	LastControlledDevice = inireader.ReadInteger("Icons", "FirstControlDevice", 0);
 #endif
 #ifndef GAME_UG
@@ -2057,6 +2079,8 @@ void InitRumble()
 	ConsoleRumble.road = inireader.ReadFloat("Rumble", "RoadStrength", 1.0f);
 	ConsoleRumble.landing = inireader.ReadFloat("Rumble", "LandingStrength", 1.0f);
 	ConsoleRumble.engine = inireader.ReadFloat("Rumble", "EngineStrength", 1.0f);
+	ConsoleRumble.triggers = inireader.ReadFloat("Rumble", "TriggerStrength", 1.0f);
+	ConsoleRumble.asphalt = inireader.ReadFloat("Rumble", "AsphaltStrength", 1.0f);
 	ConsoleRumble.modern = inireader.ReadInteger("Rumble", "ModernRumble", 1) != 0;
 	ConsoleRumble.log = cfg.log;
 	// PS2 rumble: the DualShock 2 driver of both games switches the small motor fully on above
@@ -2069,6 +2093,11 @@ void InitRumble()
 		XInputFFB_Init(cfg);
 		InstallConsoleRumble();
 	}
+
+	// controllers: SDL3 (any pad) or XInput, after the rumble bridge so its log is open
+	char* backend = inireader.ReadString((char*)"Input", (char*)"Backend", "Auto");
+	PadInput_Configure(PadInput_ParseBackend(backend));
+	delete[] backend;
 }
 
 // The original patch jumped over the whole joystick buffer function, which also skipped the

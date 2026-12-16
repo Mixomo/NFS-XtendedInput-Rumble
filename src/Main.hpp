@@ -53,6 +53,7 @@
 
 #include "Definitions.h"
 #include "XInputFFBBridge.h"
+#include "PadInput.h"
 #include "ConsoleRumble.hpp"
 
 // XInput rumble (DirectInput force feedback bridge)
@@ -88,6 +89,7 @@ struct CONTROLLER_STATE {
 } g_Controllers[MAX_CONTROLLERS];
 
 bool bXInputOmniMode = false;
+int  PadBackendSetting = PAD_BACKEND_AUTO;  // [Input] Backend: Auto / SDL / XInput
 bool bPassConnStatus = true;
 
 // KB Input declarations
@@ -275,6 +277,33 @@ struct InputMapEntry {
   float CurrentValue;
 };
 
+#ifndef NO_FENG
+// [Icons] AutoIcons: the button icons follow the pad in use (SDL3 tells its kind). Within a family the
+// ini choice wins (PS3 or PS4, Xbox One or 360); pads SDL3 cannot name, or XInput pads, use the ini
+bool         bAutoIcons            = true;
+unsigned int ControllerIconModeIni = 0;
+void AutoIconsFromPad(DWORD slot) {
+  if (!bAutoIcons) return;
+  const unsigned int ini = ControllerIconModeIni;
+  switch (PadInput_GetType(slot)) {
+    case PAD_TYPE_PLAYSTATION:
+      ControllerIconMode = (ini == CONTROLLERICON_PS4 || ini == CONTROLLERICON_PS3) ? ini : CONTROLLERICON_PS4;
+      break;
+    case PAD_TYPE_XBOX:
+      ControllerIconMode = (ini == CONTROLLERICON_XBOXONE || ini == CONTROLLERICON_XBOX360 || ini == CONTROLLERICON_XB360MW) ? ini : CONTROLLERICON_XBOXONE;
+      break;
+    case PAD_TYPE_NINTENDO:
+      ControllerIconMode = CONTROLLERICON_SWITCH;
+      break;
+    default:
+      ControllerIconMode = ini;
+      break;
+  }
+}
+#else
+inline void AutoIconsFromPad(DWORD) {}
+#endif
+
 HRESULT UpdateControllerState() {
   DWORD dwResult;
 
@@ -283,7 +312,7 @@ HRESULT UpdateControllerState() {
     bool         bConnStatus = false;
 
     for (int i = 0; i < MAX_CONTROLLERS; i++) {
-      dwResult = XInputGetState(i, &g_Controllers[i].state);
+      dwResult = PadGetState(i, &g_Controllers[i].state);
       if (dwResult == ERROR_SUCCESS) {
         g_Controllers[0].bConnected = true;  // not a bug
         g_Controllers[1].bConnected = true;
@@ -298,6 +327,7 @@ HRESULT UpdateControllerState() {
         if ((state.Gamepad.wButtons || state.Gamepad.sThumbLX || state.Gamepad.sThumbLY || state.Gamepad.sThumbRX || state.Gamepad.sThumbRY ||
              state.Gamepad.bRightTrigger || state.Gamepad.bLeftTrigger)) {
           LastControlledDevice = LASTCONTROLLED_CONTROLLER;
+          AutoIconsFromPad(i);
 #ifndef NO_FENG
           if (bUseDynamicFEngSwitching) bConsoleFEng = true;
 #endif
@@ -318,7 +348,7 @@ HRESULT UpdateControllerState() {
   }
 
   else {
-    dwResult = XInputGetState(0, &g_Controllers[0].state);
+    dwResult = PadGetState(0, &g_Controllers[0].state);
 
     if (dwResult == ERROR_SUCCESS) {
       g_Controllers[0].bConnected = true;
@@ -333,6 +363,7 @@ HRESULT UpdateControllerState() {
       if ((state.Gamepad.wButtons || state.Gamepad.sThumbLX || state.Gamepad.sThumbLY || state.Gamepad.sThumbRX || state.Gamepad.sThumbRY ||
            state.Gamepad.bRightTrigger || state.Gamepad.bLeftTrigger)) {
         LastControlledDevice = LASTCONTROLLED_CONTROLLER;
+        AutoIconsFromPad(0);
 #ifndef NO_FENG
         if (bUseDynamicFEngSwitching) bConsoleFEng = true;
 #endif
@@ -341,7 +372,7 @@ HRESULT UpdateControllerState() {
     } else
       g_Controllers[0].bConnected = false;
 
-    dwResult = XInputGetState(1, &g_Controllers[1].state);
+    dwResult = PadGetState(1, &g_Controllers[1].state);
 
     if (dwResult == ERROR_SUCCESS) {
       g_Controllers[1].bConnected = true;
@@ -1756,6 +1787,7 @@ void InitConfig() {
   constexpr const char* inputSection = "Input";
   if (ini.has(inputSection)) {
     if (ini[inputSection].has("KeyboardReadingMode")) KeyboardReadingMode = std::stol(ini[inputSection]["KeyboardReadingMode"]);
+    if (ini[inputSection].has("Backend")) PadBackendSetting = PadInput_ParseBackend(ini[inputSection]["Backend"].c_str());
     if (ini[inputSection].has("XInputOmniMode")) bXInputOmniMode = std::stol(ini[inputSection]["XInputOmniMode"]) != 0;
     if (ini[inputSection].has("PassConnStatus")) bPassConnStatus = std::stol(ini[inputSection]["PassConnStatus"]) != 0;
     if (ini[inputSection].has("MouseLook")) bMouseLook = std::stol(ini[inputSection]["MouseLook"]) != 0;
@@ -1796,6 +1828,8 @@ void InitConfig() {
     if (r.has("RoadStrength")) ConsoleRumble.road = clampf(std::stof(r["RoadStrength"]), 0.0f, 4.0f);
     if (r.has("LandingStrength")) ConsoleRumble.landing = clampf(std::stof(r["LandingStrength"]), 0.0f, 4.0f);
     if (r.has("EngineStrength")) ConsoleRumble.engine = clampf(std::stof(r["EngineStrength"]), 0.0f, 4.0f);
+    if (r.has("TriggerStrength")) ConsoleRumble.triggers = clampf(std::stof(r["TriggerStrength"]), 0.0f, 2.0f);
+    if (r.has("AsphaltStrength")) ConsoleRumble.asphalt = clampf(std::stof(r["AsphaltStrength"]), 0.0f, 4.0f);
     if (r.has("ModernRumble")) ConsoleRumble.modern = std::stol(r["ModernRumble"]) != 0;
     ConsoleRumble.log = RumbleConfig.log;
     // with the console rumble the wheel force feedback effects of the PC version are off by default
@@ -1831,6 +1865,7 @@ void InitConfig() {
   constexpr const char* icoSection = "Icons";
   if (ini.has(icoSection)) {
     if (ini[icoSection].has("ControllerIconMode")) ControllerIconMode = std::stol(ini[icoSection]["ControllerIconMode"]);
+    if (ini[icoSection].has("AutoIcons")) bAutoIcons = std::stol(ini[icoSection]["AutoIcons"]) != 0;
     if (ini[icoSection].has("FirstControlDevice")) LastControlledDevice = std::stol(ini[icoSection]["FirstControlDevice"]);
     if (ini[icoSection].has("UseDynamicFEngSwitching")) bUseDynamicFEngSwitching = std::stol(ini[icoSection]["UseDynamicFEngSwitching"]) != 0;
     if (ini[icoSection].has("EnableSplashTakeover")) bEnableSplashTakeover = std::stol(ini[icoSection]["EnableSplashTakeover"]) != 0;
@@ -1883,6 +1918,12 @@ int Init() {
   // kill DInput initialization
   injector::MakeNOP(DINPUT_KILL_ADDR, 5, true);
   }
+
+  // controllers: SDL3 (any pad) or XInput, after the rumble bridge so its log is open
+  PadInput_Configure(PadBackendSetting);
+#ifndef NO_FENG
+  ControllerIconModeIni = ControllerIconMode;
+#endif
 
 #ifndef NO_FENG
   // dereference the current WndProc from the game executable and write to the function pointer (to maximize compatibility)

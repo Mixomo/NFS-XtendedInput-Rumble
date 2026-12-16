@@ -4,8 +4,10 @@
 #define DIRECTINPUT_VERSION 0x0800
 #include <windows.h>
 #include <XInput.h>
+#include "PadInput.h"
 #include <dinput.h>
 #include <math.h>
+#include <float.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1684,7 +1686,7 @@ void SetMotors(DWORD userIndex, WORD left, WORD right)
 	XINPUT_VIBRATION vibration;
 	vibration.wLeftMotorSpeed  = left;
 	vibration.wRightMotorSpeed = right;
-	XInputSetState(userIndex, &vibration);
+	PadSetState(userIndex, &vibration);
 }
 
 DWORD FindUserIndex()
@@ -1692,18 +1694,23 @@ DWORD FindUserIndex()
 	if (g_config.userIndex >= 0 && g_config.userIndex < XUSER_MAX_COUNT)
 	{
 		XINPUT_STATE state;
-		return XInputGetState(static_cast<DWORD>(g_config.userIndex), &state) == ERROR_SUCCESS ? static_cast<DWORD>(g_config.userIndex) : XUSER_MAX_COUNT;
+		return PadGetState(static_cast<DWORD>(g_config.userIndex), &state) == ERROR_SUCCESS ? static_cast<DWORD>(g_config.userIndex) : XUSER_MAX_COUNT;
 	}
 	for (DWORD i = 0; i < XUSER_MAX_COUNT; ++i)
 	{
 		XINPUT_STATE state;
-		if (XInputGetState(i, &state) == ERROR_SUCCESS)
+		if (PadGetState(i, &state) == ERROR_SUCCESS)
 			return i;
 	}
 	return XUSER_MAX_COUNT;
 }
 
 volatile LONG g_lastUserIndex = XUSER_MAX_COUNT;
+
+// trigger haptics posted by the modern rumble engine (0..1); passed on while they are fresh
+volatile float  g_triggerLeft  = 0.0f;
+volatile float  g_triggerRight = 0.0f;
+volatile double g_triggerAt    = -1.0e9;
 
 // perceptual response of a rumble motor: below its start threshold an ERM motor does not spin at
 // all, and its felt intensity grows faster than linearly at the bottom of the range
@@ -1768,7 +1775,7 @@ DWORD WINAPI RumbleThreadProc(LPVOID)
 			if (found != userIndex && userIndex < XUSER_MAX_COUNT)
 				SetMotors(userIndex, 0, 0);
 			if (found != userIndex)
-				Log("Rumble output -> XInput controller %d", found < XUSER_MAX_COUNT ? static_cast<int>(found) : -1);
+				Log("Rumble output -> %s controller %d", PadInput_BackendName(), found < XUSER_MAX_COUNT ? static_cast<int>(found) : -1);
 			userIndex = found;
 			InterlockedExchange(&g_lastUserIndex, static_cast<LONG>(userIndex));
 			lastScan  = now;
@@ -1783,8 +1790,14 @@ DWORD WINAPI RumbleThreadProc(LPVOID)
 		ReleaseSRWLockExclusive(&g_effectLock);
 		EvaluateSynth(now, dtMs, low, high);
 
-		if (g_config.stopWhenUnfocused && !GameHasFocus())
+		const bool silent = g_config.stopWhenUnfocused && !GameHasFocus();
+		if (silent)
 			low = high = 0.0f;
+
+		// trigger haptics: refreshed while a race runs, so the backend keeps the trigger effects on;
+		// left alone they go stale and switch off (pause, menus, unfocused)
+		if (userIndex < XUSER_MAX_COUNT && !silent && now - g_triggerAt < 150.0)
+			PadInput_SetTriggers(userIndex, g_triggerLeft * g_config.gain, g_triggerRight * g_config.gain);
 
 		// smoothing: the big motor has more inertia, let it fade a little slower
 		smoothLow  = Smooth(smoothLow, low, dtMs, 55.0f);
@@ -1902,6 +1915,14 @@ void XInputFFB_Shutdown()
 unsigned int XInputFFB_GetEffectCount() { return static_cast<unsigned int>(InterlockedCompareExchange(&g_totalEffectsCreated, 0, 0)); }
 
 void XInputFFB_Log(const char* message) { Log("%s", message ? message : ""); }
+
+void XInputFFB_Triggers(float left, float right)
+{
+	g_triggerLeft  = _finite(left) && left > 0.0f ? (left < 1.0f ? left : 1.0f) : 0.0f;
+	g_triggerRight = _finite(right) && right > 0.0f ? (right < 1.0f ? right : 1.0f) : 0.0f;
+	g_triggerAt    = NowMsPrecise();
+	EnsureRumbleThread();
+}
 
 void XInputFFB_SetConsoleLevelSource(const volatile int* port0, const volatile int* port1)
 {

@@ -115,6 +115,8 @@ set "PKG=%ROOT%.Release Packages\%~1"
 if exist "%PKG%" rmdir /s /q "%PKG%"
 mkdir "%PKG%\scripts"
 copy /y "%ROOT%NFSU\%~1\NFSU_XtendedInput.asi"            "%PKG%\scripts\" >nul
+copy /y "%ROOT%deps\SDL3\dll\SDL3.dll"                   "%PKG%\scripts\" >nul
+copy /y "%ROOT%deps\SDL3\LICENSE.txt"                    "%PKG%\SDL3 LICENSE.txt" >nul
 copy /y "%ROOT%NFSU\Config-%~2\NFSU_XtendedInput.ini"     "%PKG%\scripts\" >nul
 copy /y "%ROOT%NFSU\Config-%~2\EventReference.txt"        "%PKG%\" >nul
 copy /y "%ROOT%README.md"                                 "%PKG%\" >nul
